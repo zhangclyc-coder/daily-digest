@@ -87,29 +87,46 @@ def dedup(items):
             f.write(normalize_title(it["title"]) + "\n")
     return result
 
-def summarize(items):
-    """LLM 汇总成一篇日报"""
+SENSITIVE_FALLBACK = "<p>该部分内容未能生成摘要（模型审核未通过）。</p>"
+
+def safe_batch(lines):
+    """调用一次LLM处理一小批，失败时返回兜底文本"""
     client = OpenAI(
         api_key=os.environ["LLM_API_KEY"],
         base_url=os.environ.get("LLM_BASE_URL", "https://open.bigmodel.cn/api/paas/v4"),
     )
-    today = datetime.datetime.now(BEIJING_TZ).strftime("%Y年%m月%d日")
-    lines = [f"【{it['feed']}】{it['title']}：{it['summary']}" for it in items[:MAX_ITEMS]]
-    prompt = f"""以下是{today}从多个RSS源收集到的新闻条目。请把它们整理成一篇中文日报，要求：
-1. 按主题分节（如：AI与技术、行业动态、观点文章等），合并同一事件的多篇报道
-2. 每节用要点形式，每条要点一句话概括核心信息，附上来源名称
-3. 开头写一段100字以内的「今日总览」
-4. 直接输出日报HTML片段（用 <h3>、<ul>、<li> 标签），不要markdown，不要任何解释
+    prompt = """请将以下新闻条目整理成要点式摘要（HTML的<ul><li>格式），每条一句话概括，合并同一事件。只输出HTML片段，不要任何解释：
 
-新闻条目：
 """ + "\n".join(lines)
+    try:
+        resp = client.chat.completions.create(
+            model=os.environ.get("LLM_MODEL", "glm-4-flash"),
+            messages=[{"role": "user", "content": prompt}],
+            temperature=0.3,
+        )
+        return resp.choices[0].message.content
+    except Exception as ex:
+        log.warning("该批次调用失败，跳过: %s", str(ex)[:120])
+        return SENSITIVE_FALLBACK
 
-    resp = client.chat.completions.create(
-        model=MODEL,
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.3,
-    )
-    return resp.choices[0].message.content
+def summarize(items):
+    """分批摘要 + 汇总成日报"""
+    lines = [f"【{it['feed']}】{it['title']}：{it['summary']}" for it in items]
+    today = datetime.datetime.now(BEIJING_TZ).strftime("%Y年%m月%d日")
+
+    # 每批15条，分批调用
+    BATCH = 15
+    sections = []
+    for i in range(0, len(lines), BATCH):
+        log.info("处理第 %d 批 (%d条)...", i // BATCH + 1, len(lines[i:i+BATCH]))
+        sections.append(safe_batch(lines[i:i+BATCH]))
+
+    # 把各批摘要合并成最终日报
+    body = "\n".join(s for s in sections)
+    overview = safe_batch(["请基于下面这份今日要点列表，写一段100字以内的中文「今日总览」，直接输出HTML的<p>段落：\n\n" + body[:3000]])
+
+    return f"<h2>今日总览</h2>{overview}<h2>详细摘要</h2>{body}"
+
 
 def load_existing_entries():
     """从已有 feed.xml 读取历史条目，用于追加（feedgen 不支持原地改，需重建）"""

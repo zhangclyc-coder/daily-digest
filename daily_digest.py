@@ -274,7 +274,6 @@ def write_rss(digest_html):
     # 北京时间 4:00-14:59 生成的算早报，其余算晚报
     edition = "早报" if 4 <= now.hour < 15 else "晚报"
     title = f"AI日报·{edition} {now:%Y-%m-%d}"
-    entry_id = f"{site_id(now)}"  # 见下方，确保两次运行id不同
     site = os.environ.get("SITE_URL", "https://example.github.io/daily-digest")
 
     fg = FeedGenerator()

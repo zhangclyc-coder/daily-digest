@@ -200,10 +200,10 @@ def digest_batch(lines, batch_no=0, depth=0):
 
 
 def overview_batch(top_lines, depth=0):
-    """总览：同样递归减半，两半都成功则拼接成完整总览"""
-    prompt = ("请基于下面这些今日重点新闻（[方括号]内为主题分类），"
-              "写一段150字以内的中文「今日总览」，覆盖各分类的重点，"
-              "直接输出HTML的<p>段落：\n\n" + "\n".join(top_lines))
+    """总览草稿：递归减半救回，返回各片段拼接的草稿文本（供合并润色用）"""
+    prompt = ("下面是今日部分重点新闻（[方括号]内为主题分类）。请写一段100字以内的中文新闻综述，"
+              "概括这些新闻的要点。要求：①严格只依据列出的新闻内容，不要编造或补充未提及的信息；"
+              "②直接输出正文，不要加「今日总览」之类的标题开头：\n\n" + "\n".join(top_lines))
     try:
         return _llm(prompt)
     except Exception as ex:
@@ -213,8 +213,26 @@ def overview_batch(top_lines, depth=0):
         mid = len(top_lines) // 2
         left = overview_batch(top_lines[:mid], depth + 1)
         right = overview_batch(top_lines[mid:], depth + 1)
-        # 两半各自成功则拼接；若只有一半有内容也照常拼接（html冗余可接受）
-        return left + right
+        return (left + "\n" + right).strip()
+        
+
+def merge_overview(raw_text):
+    """把递归救回的多个总览片段合并改写成一段连贯总览；失败则退回拼接原文"""
+    if not raw_text:
+        return ""
+    prompt = ("以下是分段生成的今日新闻综述草稿，各段可能覆盖不同侧重、内容有重叠。"
+              "请把它们合并改写成一段150字以内、连贯通顺的中文「今日总览」段落。"
+              "要求：①只使用草稿中出现的信息，不要新增任何新闻内容；"
+              "②去掉重复表述，按「国际—财经—社会—科技」的顺序组织；"
+              "③直接输出HTML的<p>段落，不要标题：\n\n" + raw_text)
+    try:
+        return _llm(prompt)
+    except Exception as ex:
+        log.warning("总览合并失败，退回拼接草稿: %s", str(ex)[:80])
+        # 退回时至少把片段间的"今日总览："前缀清理掉，避免多段重复开头
+        cleaned = re.sub(r"(</?p>|今日总览[：:]?\s*)", "", raw_text).strip()
+        return "<p>" + cleaned.replace("\n", " ") + "</p>"
+
 
 
 def summarize(items):
@@ -252,14 +270,18 @@ def summarize(items):
             all_top.append((cat, it["title"]))
             taken += 1
 
+
     # ---------- 3. 生成「今日总览」----------
     overview = ""
     if all_top:
         top_lines = [f"[{c}] {t}" for c, t in all_top]
-        # 递归减半版总览：撞敏感内容时会自动拆分救回，而不是直接降级
-        overview = overview_batch(top_lines)
+        # 第一步：递归救回得到草稿片段
+        draft = overview_batch(top_lines)
+        if draft:
+            # 第二步：合并润色成一段连贯总览
+            overview = merge_overview(draft)
         if not overview:
-            # 全部被拦时的最终降级：用标题列表，不让该节空白
+            # 极端情况兜底：全部被拦时用标题列表
             log.warning("总览全部被拦，降级为标题列表")
             overview = "<ul>" + "".join(f"<li>{t}</li>" for t in top_lines[:10]) + "</ul>"
 

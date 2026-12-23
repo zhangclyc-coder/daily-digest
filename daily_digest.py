@@ -89,8 +89,30 @@ def dedup(items):
 
 SENSITIVE_FALLBACK = "<p>该部分内容未能生成摘要（模型审核未通过）。</p>"
 
+# 分类规则：按顺序匹配，命中即归入该类
+CATEGORY_RULES = [
+    ("AI与科技",     ["AI", "人工智能", "OpenAI", "大模型", "GPT", "Kimi", "英伟达",
+                      "黄仁勋", "Anthropic", "SpaceX", "星舰", "芯片", "半导体",
+                      "光刻机", "机器人", "算力", "科技"]),
+    ("国际政治",     ["特朗普", "美国", "俄罗斯", "乌克兰", "泽连斯基", "韩国", "朝鲜",
+                      "日本", "欧盟", "欧洲", "巴西", "墨西哥", "加拿大", "荷兰",
+                      "玻利维亚", "也门", "胡塞", "古巴", "波兰", "法国", "缅北", "美军"]),
+    ("国内时政",     ["中国", "我国", "中共中央", "国台办", "发改委", "商务部",
+                      "国务院", "省委", "副省长", "海峡", "两岸", "政治"]),
+    ("财经与商业",   ["股市", "A股", "成交", "退市", "房企", "医保", "投资", "收购",
+                      "美元", "关税", "反补贴", "供应链", "京东", "债务", "借债",
+                      "券商", "市场", "消费", "统计"]),
+    ("社会与其他",   []),
+]
+
+def classify(item):
+    text = item['title'] + (item['summary'] or "")
+    for name, keywords in CATEGORY_RULES:
+        if any(k in text for k in keywords):
+            return name
+    return "社会与其他"
+
 def safe_batch(lines):
-    """调用一次LLM处理一小批，失败时返回兜底文本"""
     client = OpenAI(
         api_key=os.environ["LLM_API_KEY"],
         base_url=os.environ.get("LLM_BASE_URL", "https://open.bigmodel.cn/api/paas/v4"),
@@ -107,25 +129,38 @@ def safe_batch(lines):
         return resp.choices[0].message.content
     except Exception as ex:
         log.warning("该批次调用失败，跳过: %s", str(ex)[:120])
-        return SENSITIVE_FALLBACK
+        return ""
 
 def summarize(items):
-    """分批摘要 + 汇总成日报"""
-    lines = [f"【{it['feed']}】{it['title']}：{it['summary']}" for it in items]
     today = datetime.datetime.now(BEIJING_TZ).strftime("%Y年%m月%d日")
 
-    # 每批15条，分批调用
-    BATCH = 15
-    sections = []
-    for i in range(0, len(lines), BATCH):
-        log.info("处理第 %d 批 (%d条)...", i // BATCH + 1, len(lines[i:i+BATCH]))
-        sections.append(safe_batch(lines[i:i+BATCH]))
+    # 1. 按分类分组
+    grouped = {}
+    for it in items:
+        grouped.setdefault(classify(it), []).append(it)
 
-    # 把各批摘要合并成最终日报
-    body = "\n".join(s for s in sections)
-    overview = safe_batch(["请基于下面这份今日要点列表，写一段100字以内的中文「今日总览」，直接输出HTML的<p>段落：\n\n" + body[:3000]])
+    # 2. 每个分类内部再分批摘要
+    sections_html = []
+    for cat, cat_items in grouped.items():
+        lines = [f"【{it['feed']}】{it['title']}：{it['summary']}" for it in cat_items]
+        log.info("分类[%s] 共 %d 条", cat, len(cat_items))
+        body = ""
+        for i in range(0, len(lines), 15):
+            body += safe_batch(lines[i:i+15])
+        if not body:
+            continue
+        sections_html.append(f"<h2>{cat}（{len(cat_items)}条）</h2>{body}")
 
-    return f"<h2>今日总览</h2>{overview}<h2>详细摘要</h2>{body}"
+    # 3. 生成「今日总览」：把各分类第一条标题拼起来让模型压缩
+    top_titles = []
+    for cat, cat_items in grouped.items():
+        for it in cat_items[:3]:
+            top_titles.append(f"[{cat}] {it['title']}")
+    overview = safe_batch(["请基于下面这些今日重点新闻，按主题写成一段150字以内的中文「今日总览」，直接输出HTML的<p>段落：\n\n"
+                           + "\n".join(top_titles)])
+
+    return f"<h2>今日总览</h2>{overview}" + "\n".join(sections_html)
+
 
 
 def load_existing_entries():

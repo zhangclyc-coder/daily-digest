@@ -1,0 +1,38 @@
+name: Daily Digest
+
+on:
+  schedule:
+    - cron: "0 0 * * *"        # UTC 00:00 = 北京时间 08:00
+  workflow_dispatch: {}         # 允许手动触发（测试用）
+
+permissions:
+  contents: write               # 允许Actions提交代码
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Generate digest
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          LLM_BASE_URL: ${{ secrets.LLM_BASE_URL }}
+          LLM_MODEL: ${{ secrets.LLM_MODEL }}
+          SITE_URL: ${{ secrets.SITE_URL }}
+        run: python daily_digest.py
+
+      - name: Commit feed
+        run: |
+          git config user.name "digest-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add docs/
+          git diff --cached --quiet || git commit -m "daily digest $(date +%F)"
+          git push

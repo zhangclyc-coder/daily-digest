@@ -1,0 +1,12 @@
+https://feed.quanwenrss.com/feed/rfi-latest.xml
+https://feed.quanwenrss.com/feed/dw-latest.xml
+https://feed.quanwenrss.com/feed/nytimes-cn.xml
+https://feed.quanwenrss.com/feed/chosun-all.xml
+https://feed.quanwenrss.com/feed/joongang-latest.xml
+https://feed.quanwenrss.com/feed/rci-zh-hans-latest.xml
+https://feed.quanwenrss.com/feed/xinhua-yw.xml
+https://feed.quanwenrss.com/feed/kyodo-latest.xml
+https://feed.quanwenrss.com/feed/caixin-latest.xml
+https://feed.quanwenrss.com/feed/ftchinese-all.xml
+https://feed.quanwenrss.com/feed/nhkworld-zh.xml
+https://feed.quanwenrss.com/feed/zaobao-latest-world.xml

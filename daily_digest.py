@@ -270,8 +270,11 @@ def load_existing_entries():
 
 
 def write_rss(digest_html):
-    today = datetime.datetime.now(BEIJING_TZ)
-    title = f"AI日报 {today:%Y-%m-%d}"
+    now = datetime.datetime.now(BEIJING_TZ)
+    # 北京时间 4:00-14:59 生成的算早报，其余算晚报
+    edition = "早报" if 4 <= now.hour < 15 else "晚报"
+    title = f"AI日报·{edition} {now:%Y-%m-%d}"
+    entry_id = f"{site_id(now)}"  # 见下方，确保两次运行id不同
     site = os.environ.get("SITE_URL", "https://example.github.io/daily-digest")
 
     fg = FeedGenerator()
@@ -283,11 +286,11 @@ def write_rss(digest_html):
 
     # 今天的条目放最前
     fe = fg.add_entry()
-    fe.id(f"{site}/daily-{today:%Y-%m-%d}")
+    fe.id(f"{site}/daily-{now:%Y-%m-%d}-{edition}")
     fe.title(title)
     fe.link(href=site)
     fe.content(digest_html, type="html")
-    fe.published(today)
+    fe.published(now)
 
     # 追加历史条目（标题 + 正文 + 发布时间，阅读器里旧条目不再空白）
     for e in load_existing_entries()[:KEEP_ENTRIES]:
@@ -301,7 +304,7 @@ def write_rss(digest_html):
 
     os.makedirs("docs", exist_ok=True)
     fg.rss_file(RSS_FILE)
-    log.info("已写入 %s", RSS_FILE)
+    log.info("已写入 %s（%s）", RSS_FILE, edition)
 
 
 def main():

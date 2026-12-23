@@ -166,41 +166,55 @@ def classify(item):
     return max(scores.items(), key=lambda kv: (kv[1], -CATEGORY_ORDER.get(kv[0], 99)))[0]
 
 
-def safe_batch(lines, batch_no=0):
-    """调用LLM处理一小批；失败后自动减半重试一次，仍失败返回空串"""
+def _llm(prompt):
+    """底层：单次LLM调用，失败直接抛异常"""
     client = OpenAI(
         api_key=os.environ["LLM_API_KEY"],
         base_url=os.environ.get("LLM_BASE_URL", "https://open.bigmodel.cn/api/paas/v4"),
     )
+    resp = client.chat.completions.create(
+        model=os.environ.get("LLM_MODEL", "glm-4-flash"),
+        messages=[{"role": "user", "content": prompt}],
+        temperature=0.3,
+    )
+    return resp.choices[0].message.content
 
-    def _call(ls):
-        prompt = """请将以下新闻条目整理成要点式摘要（HTML的<ul><li>格式），每条一句话概括，合并同一事件。只输出HTML片段，不要任何解释：
 
-""" + "\n".join(ls)
-        resp = client.chat.completions.create(
-            model=os.environ.get("LLM_MODEL", "glm-4-flash"),
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.3,
-        )
-        return resp.choices[0].message.content
+def digest_batch(lines, batch_no=0, depth=0):
+    """分节摘要：整批失败 → 递归减半 → 单条仍失败才放弃。
+    敏感条目会在递归中被逐条隔离，无辜条目全部救回。"""
+    prompt = """请将以下新闻条目整理成要点式摘要（HTML的<ul><li>格式），每条一句话概括，合并同一事件。只输出HTML片段，不要任何解释：
 
+""" + "\n".join(lines)
     try:
-        return _call(lines)
+        return _llm(prompt)
     except Exception as ex:
-        log.warning("批次%d调用失败，减半重试: %s", batch_no, str(ex)[:120])
-        if len(lines) >= 2:
-            mid = len(lines) // 2
-            left = right = ""
-            try:
-                left = _call(lines[:mid])
-            except Exception:
-                log.warning("批次%d前半仍失败，放弃", batch_no)
-            try:
-                right = _call(lines[mid:])
-            except Exception:
-                log.warning("批次%d后半仍失败，放弃", batch_no)
-            return left + right
-        return ""
+        log.warning("%s批次%d调用失败: %s", "  " * depth, batch_no, str(ex)[:80])
+        if len(lines) <= 1:
+            log.warning("%s单条「%s…」被拦，放弃该条", "  " * depth, lines[0][:30] if lines else "")
+            return ""
+        mid = len(lines) // 2
+        left = digest_batch(lines[:mid], batch_no, depth + 1)
+        right = digest_batch(lines[mid:], batch_no, depth + 1)
+        return left + right
+
+
+def overview_batch(top_lines, depth=0):
+    """总览：同样递归减半，两半都成功则拼接成完整总览"""
+    prompt = ("请基于下面这些今日重点新闻（[方括号]内为主题分类），"
+              "写一段150字以内的中文「今日总览」，覆盖各分类的重点，"
+              "直接输出HTML的<p>段落：\n\n" + "\n".join(top_lines))
+    try:
+        return _llm(prompt)
+    except Exception as ex:
+        log.warning("总览调用失败，减半重试: %s", str(ex)[:80])
+        if len(top_lines) <= 1:
+            return ""
+        mid = len(top_lines) // 2
+        left = overview_batch(top_lines[:mid], depth + 1)
+        right = overview_batch(top_lines[mid:], depth + 1)
+        # 两半各自成功则拼接；若只有一半有内容也照常拼接（html冗余可接受）
+        return left + right
 
 
 def summarize(items):
@@ -219,9 +233,9 @@ def summarize(items):
 
         body = ""
         for i in range(0, len(lines), BATCH_SIZE):
-            body += safe_batch(lines[i:i + BATCH_SIZE], batch_no=i // BATCH_SIZE + 1)
+            body += digest_batch(lines[i:i + BATCH_SIZE], batch_no=i // BATCH_SIZE + 1)
         if not body:
-            log.warning("分类[%s] 全部批次失败，跳过该节", cat)
+            log.warning("分类[%s] 全部条目被拦，跳过该节", cat)
             continue
         sections_html.append(f"<h2>{cat}（{len(cat_items)}条）</h2>{body}")
 
@@ -242,13 +256,11 @@ def summarize(items):
     overview = ""
     if all_top:
         top_lines = [f"[{c}] {t}" for c, t in all_top]
-        overview = safe_batch(
-            ["请基于下面这些今日重点新闻（[方括号]内为主题分类），写一段150字以内的中文「今日总览」，覆盖各分类的重点，直接输出HTML的<p>段落：\n\n"
-             + "\n".join(top_lines)],
-            batch_no=0,
-        )
+        # 递归减半版总览：撞敏感内容时会自动拆分救回，而不是直接降级
+        overview = overview_batch(top_lines)
         if not overview:
-            # 总览失败时降级：直接用标题列表，不让该节空白
+            # 全部被拦时的最终降级：用标题列表，不让该节空白
+            log.warning("总览全部被拦，降级为标题列表")
             overview = "<ul>" + "".join(f"<li>{t}</li>" for t in top_lines[:10]) + "</ul>"
 
     return f"<h2>今日总览</h2>{overview}" + "\n".join(sections_html)

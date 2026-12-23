@@ -220,19 +220,18 @@ def merge_overview(raw_text):
     """把递归救回的多个总览片段合并改写成一段连贯总览；失败则退回拼接原文"""
     if not raw_text:
         return ""
-    prompt = ("以下是分段生成的今日新闻综述草稿，各段可能覆盖不同侧重、内容有重叠。"
-              "请把它们合并改写成一段150字以内、连贯通顺的中文「今日总览」段落。"
-              "要求：①只使用草稿中出现的信息，不要新增任何新闻内容；"
-              "②去掉重复表述，按「国际—财经—社会—科技」的顺序组织；"
-              "③直接输出HTML的<p>段落，不要标题：\n\n" + raw_text)
+    prompt = ("以下素材记录了今天发生的一些新闻事件。请据此写一段150字以内的中文综述性短文，"
+              "像新闻导语一样连贯通顺，不要逐条罗列。要求："
+              "①只用素材中出现的信息，不新增内容；"
+              "②把相关事件归并到同一句话里，按国际、财经、社会、科技的顺序组织；"
+              "③全文不得出现方括号[ ]和任何分类标记；"
+              "④直接输出HTML的<p>段落：\n\n" + raw_text)
     try:
         return _llm(prompt)
     except Exception as ex:
         log.warning("总览合并失败，退回拼接草稿: %s", str(ex)[:80])
-        # 退回时至少把片段间的"今日总览："前缀清理掉，避免多段重复开头
-        cleaned = re.sub(r"(</?p>|今日总览[：:]?\s*)", "", raw_text).strip()
+        cleaned = re.sub(r"(</?p>|今日总览[：:]?|\[[^\]]{1,12}\])\s*", "", raw_text).strip()
         return "<p>" + cleaned.replace("\n", " ") + "</p>"
-
 
 
 def summarize(items):
@@ -270,18 +269,15 @@ def summarize(items):
             all_top.append((cat, it["title"]))
             taken += 1
 
-
     # ---------- 3. 生成「今日总览」----------
     overview = ""
     if all_top:
         top_lines = [f"[{c}] {t}" for c, t in all_top]
-        # 第一步：递归救回得到草稿片段
         draft = overview_batch(top_lines)
         if draft:
-            # 第二步：合并润色成一段连贯总览
+            draft = re.sub(r"\[[^\]]{1,12}\]", "", draft)  # 清洗[分类]标签
             overview = merge_overview(draft)
         if not overview:
-            # 极端情况兜底：全部被拦时用标题列表
             log.warning("总览全部被拦，降级为标题列表")
             overview = "<ul>" + "".join(f"<li>{t}</li>" for t in top_lines[:10]) + "</ul>"
 

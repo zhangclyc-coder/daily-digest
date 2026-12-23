@@ -2,8 +2,11 @@ name: Daily Digest
 
 on:
   schedule:
-    - cron: "0 0 * * *"        # UTC 00:00 = 北京时间 08:00
-  workflow_dispatch: {}         # 允许手动触发（测试用）
+    # UTC 时间，北京时间 = UTC+8
+    # 早 8:00 摘要（北京时间凌晨2点后的新闻由早报覆盖）
+    - cron: '0 0 * * *'    # UTC 00:00 = 北京 08:00 → 早报
+    - cron: '0 12 * * *'   # UTC 12:00 = 北京 20:00 → 晚报
+  workflow_dispatch: {}
 
 permissions:
   contents: write               # 允许Actions提交代码

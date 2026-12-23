@@ -81,6 +81,7 @@ def dedup(items):
         seen_titles.add(title_key)
         result.append(it)
     # 记录今天的标题，追加进历史文件（保留最近14天用日期前缀，简化版直接全量追加）
+    os.makedirs("docs", exist_ok=True)
     with open(HISTORY_FILE, "a", encoding="utf-8") as f:
         for it in result:
             f.write(normalize_title(it["title"]) + "\n")
